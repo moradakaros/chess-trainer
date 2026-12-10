@@ -107,6 +107,14 @@
   .switch[aria-checked="true"]:active{ background:#248045; }
   .switch[aria-checked="true"] .knob{ left:25px; }
 
+  .seg{ display:flex; gap:4px; background:#0f1319; border:1px solid var(--line); border-radius:10px; padding:3px; }
+  .seg button{
+    flex:0 0 auto; min-width:56px; padding:7px 10px; border-radius:7px; background:transparent;
+    border:1px solid transparent; color:var(--dim); font-size:14px; font-weight:700; line-height:1.2;
+  }
+  .seg button.on{ background:#1f6f3a; border-color:#2a8a4a; color:var(--ink); }
+  .seg button.on:active{ background:#248045; }
+
   .controls{ display:flex; gap:9px; }
   button{
     flex:1; font-family:inherit; font-size:15px; font-weight:700; color:var(--ink);
@@ -156,6 +164,17 @@
       <span class="mode-sub" id="mode-sub">الكمبيوتر بيرد لوحده</span>
     </span>
     <button id="btn-mode" class="switch" type="button" role="switch" aria-checked="true" aria-label="الكمبيوتر يرد"><span class="knob"></span></button>
+  </div>
+
+  <div class="moderow">
+    <span>
+      <span class="mode-label">بلعب</span>
+      <span class="mode-sub" id="side-sub">أنت الأبيض · بتبدأ إنت</span>
+    </span>
+    <div class="seg" role="radiogroup" aria-label="اختار لونك">
+      <button id="btn-white" class="on" type="button" role="radio" aria-checked="true">أبيض</button>
+      <button id="btn-black" type="button" role="radio" aria-checked="false">أسود</button>
+    </div>
   </div>
 
   <div id="banner" class="banner hidden">
@@ -208,12 +227,16 @@
   var bannerTxt = document.getElementById('banner-text');
   var modeBtn   = document.getElementById('btn-mode');
   var modeSub   = document.getElementById('mode-sub');
+  var sideSub   = document.getElementById('side-sub');
+  var whiteBtn  = document.getElementById('btn-white');
+  var blackBtn  = document.getElementById('btn-black');
   var footEl    = document.querySelector('.foot');
 
   var game = null, worker = null, ready = false;
   var best = null, selected = null, pendingWrong = null;
   var queue = [], busy = false, req = null;
   var autoReply = true;   // true = الكمبيوتر يرد لوحده | false = بتلعب الطرفين
+  var myColor = 'w';      // 'w' = بتلعب أبيض | 'b' = بتلعب أسود (الرقعة بتتقلب)
 
   /* ---------- الصفحة ---------- */
 
@@ -232,15 +255,20 @@
   }
 
   function buildBoard() {
+    // الرقعة بتترسم من ناحية اللاعب: أبيض = الصف الأول تحت، أسود = الصف الثامن تحت
+    var flip = (myColor === 'b');
+    boardEl.innerHTML = '';
     var frag = document.createDocumentFragment();
-    for (var r = 8; r >= 1; r--) {
-      for (var f = 0; f < 8; f++) {
+    for (var row = 0; row < 8; row++) {
+      for (var col = 0; col < 8; col++) {
+        var r = flip ? (row + 1) : (8 - row);
+        var f = flip ? (7 - col) : col;
         var sq = FILES.charAt(f) + r;
         var d = document.createElement('div');
         d.className = 'sq ' + (((f + r) % 2 === 0) ? 'light' : 'dark');
         d.setAttribute('data-sq', sq);
-        if (r === 1) { var lf = document.createElement('span'); lf.className = 'lbl f'; lf.textContent = FILES.charAt(f); d.appendChild(lf); }
-        if (f === 0) { var lr = document.createElement('span'); lr.className = 'lbl r'; lr.textContent = String(r); d.appendChild(lr); }
+        if (row === 7) { var lf = document.createElement('span'); lf.className = 'lbl f'; lf.textContent = FILES.charAt(f); d.appendChild(lf); }
+        if (col === 0) { var lr = document.createElement('span'); lr.className = 'lbl r'; lr.textContent = String(r); d.appendChild(lr); }
         frag.appendChild(d);
       }
     }
@@ -307,9 +335,11 @@
   /* ---------- السهم ---------- */
 
   function drawArrow(from, to) {
+    var flip = (myColor === 'b');
     var f1 = from.charCodeAt(0) - 97, r1 = +from.charAt(1) - 1;
     var f2 = to.charCodeAt(0) - 97, r2 = +to.charAt(1) - 1;
-    var x1 = f1 + 0.5, y1 = 7 - r1 + 0.5, x2 = f2 + 0.5, y2 = 7 - r2 + 0.5;
+    var x1 = (flip ? 7 - f1 : f1) + 0.5, y1 = (flip ? r1 : 7 - r1) + 0.5;
+    var x2 = (flip ? 7 - f2 : f2) + 0.5, y2 = (flip ? r2 : 7 - r2) + 0.5;
     var dx = x2 - x1, dy = y2 - y1, len = Math.sqrt(dx * dx + dy * dy);
     if (!len) return;
     var ux = dx / len, uy = dy / len;
@@ -587,6 +617,7 @@
     autoReply = !!on;
     modeBtn.setAttribute('aria-checked', autoReply ? 'true' : 'false');
     modeSub.textContent = autoReply ? 'الكمبيوتر بيرد لوحده' : 'بتلعب الطرفين بنفسك';
+    updateSideUI();
     footEl.textContent = autoReply
       ? 'السهم الأخضر = أحسن نقلة ليك. العبها وكمّل.'
       : 'السهم الأخضر = أحسن نقلة للطرف اللي عليه الدور.';
@@ -597,7 +628,7 @@
     if (!game) return;
     render();
     if (game.game_over()) { finishGame(); return; }
-    if (autoReply && game.turn() === 'b') { engineReply(); return; }
+    if (autoReply && game.turn() !== myColor) { engineReply(); return; }
     analyze();
   }
 
@@ -675,7 +706,7 @@
     if (!game || game.game_over()) return;
     var turn = game.turn();
     if (autoReply) {
-      if (turn !== 'w') return;
+      if (turn !== myColor) return;
       if (!best) return;
     }
     var p = pieceMap()[sq];
@@ -696,7 +727,7 @@
     clearArrow();
     if (!game.history().length) { updateEval(null); render(); return; }
     game.undo();
-    if (autoReply && game.turn() === 'b') game.undo();
+    if (autoReply && game.history().length && game.turn() !== myColor) game.undo();
     updateEval(null);
     render();
     analyze();
@@ -709,14 +740,35 @@
     clearArrow();
     updateEval(null);
     render();
+    if (autoReply && game.turn() !== myColor) { engineReply(); return; }
     analyze();
+  }
+
+  function updateSideUI() {
+    var w = (myColor === 'w');
+    whiteBtn.classList.toggle('on', w);
+    blackBtn.classList.toggle('on', !w);
+    whiteBtn.setAttribute('aria-checked', w ? 'true' : 'false');
+    blackBtn.setAttribute('aria-checked', w ? 'false' : 'true');
+    sideSub.textContent = w
+      ? 'أنت الأبيض · بتبدأ إنت'
+      : (autoReply ? 'أنت الأسود · الكمبيوتر بيبدأ' : 'أنت الأسود · الأبيض بيبدأ');
+  }
+
+  function setMyColor(c) {
+    if (c !== 'w' && c !== 'b') return;
+    if (c === myColor) return;
+    myColor = c;
+    updateSideUI();
+    buildBoard();   // نعيد رسم الرقعة من ناحية اللاعب قبل أي حاجة
+    newGame();      // وضع جديد من أول الماتش، فمفيش حالة نص مقلوبة
   }
 
   function finishGame() {
     clearArrow(); best = null;
     var msg;
     if (game.in_checkmate()) {
-      if (autoReply) msg = (game.turn() === 'w') ? 'كش مات عليك. جرب وضع جديد.' : 'كش مات. كسبت!';
+      if (autoReply) msg = (game.turn() === myColor) ? 'كش مات عليك. جرب وضع جديد.' : 'كش مات. كسبت!';
       else msg = (game.turn() === 'w') ? 'كش مات. الأسود كسب.' : 'كش مات. الأبيض كسب.';
     }
     else if (game.in_draw()) msg = 'تعادل.';
@@ -735,6 +787,8 @@
 
   document.getElementById('btn-new').addEventListener('click', newGame);
   modeBtn.addEventListener('click', function () { setAutoReply(!autoReply); });
+  whiteBtn.addEventListener('click', function () { setMyColor('w'); });
+  blackBtn.addEventListener('click', function () { setMyColor('b'); });
   document.getElementById('btn-undo').addEventListener('click', undo);
   document.getElementById('banner-dismiss').addEventListener('click', function () {
     pendingWrong = null; hideBanner();
@@ -759,6 +813,7 @@
 
   game = new Chess();
   buildBoard();
+  updateSideUI();
   resize();
   render();
   startEngine();
