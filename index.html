@@ -87,6 +87,26 @@
   .banner-actions{ display:flex; gap:8px; }
   .hidden{ display:none !important; }
 
+  .moderow{
+    display:flex; align-items:center; justify-content:space-between; gap:10px;
+    background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:8px 12px;
+  }
+  .mode-label{ font-size:14px; font-weight:700; display:block; }
+  .mode-sub{ font-size:12px; color:var(--dim); font-weight:400; display:block; margin-top:1px; }
+  .switch{
+    flex:0 0 auto; width:52px; height:30px; padding:0; border-radius:999px;
+    background:#3a4553; border:1px solid var(--line); position:relative;
+    transition:background .18s ease, border-color .18s ease;
+  }
+  .switch:active{ transform:none; background:#3a4553; }
+  .switch .knob{
+    position:absolute; top:3px; left:3px; width:22px; height:22px; border-radius:50%;
+    background:#e9edf3; transition:left .18s ease;
+  }
+  .switch[aria-checked="true"]{ background:#1f6f3a; border-color:#2a8a4a; }
+  .switch[aria-checked="true"]:active{ background:#248045; }
+  .switch[aria-checked="true"] .knob{ left:25px; }
+
   .controls{ display:flex; gap:9px; }
   button{
     flex:1; font-family:inherit; font-size:15px; font-weight:700; color:var(--ink);
@@ -128,6 +148,14 @@
   <div class="boardwrap">
     <div id="board" class="board" dir="ltr"></div>
     <svg id="arrow" viewBox="0 0 8 8" preserveAspectRatio="none"></svg>
+  </div>
+
+  <div class="moderow">
+    <span>
+      <span class="mode-label">الكمبيوتر يرد</span>
+      <span class="mode-sub" id="mode-sub">الكمبيوتر بيرد لوحده</span>
+    </span>
+    <button id="btn-mode" class="switch" type="button" role="switch" aria-checked="true" aria-label="الكمبيوتر يرد"><span class="knob"></span></button>
   </div>
 
   <div id="banner" class="banner hidden">
@@ -178,10 +206,14 @@
   var historyEl = document.getElementById('history');
   var bannerEl  = document.getElementById('banner');
   var bannerTxt = document.getElementById('banner-text');
+  var modeBtn   = document.getElementById('btn-mode');
+  var modeSub   = document.getElementById('mode-sub');
+  var footEl    = document.querySelector('.foot');
 
   var game = null, worker = null, ready = false;
   var best = null, selected = null, pendingWrong = null;
   var queue = [], busy = false, req = null;
+  var autoReply = true;   // true = الكمبيوتر يرد لوحده | false = بتلعب الطرفين
 
   /* ---------- الصفحة ---------- */
 
@@ -551,17 +583,41 @@
 
   /* ---------- اللعب ---------- */
 
+  function setAutoReply(on) {
+    autoReply = !!on;
+    modeBtn.setAttribute('aria-checked', autoReply ? 'true' : 'false');
+    modeSub.textContent = autoReply ? 'الكمبيوتر بيرد لوحده' : 'بتلعب الطرفين بنفسك';
+    footEl.textContent = autoReply
+      ? 'السهم الأخضر = أحسن نقلة ليك. العبها وكمّل.'
+      : 'السهم الأخضر = أحسن نقلة للطرف اللي عليه الدور.';
+    selected = null; pendingWrong = null;
+    hideBanner();
+    cancelAll();
+    clearArrow(); best = null;
+    if (!game) return;
+    render();
+    if (game.game_over()) { finishGame(); return; }
+    if (autoReply && game.turn() === 'b') { engineReply(); return; }
+    analyze();
+  }
+
+  function afterMove() {
+    if (autoReply) engineReply();
+    else analyze();
+  }
+
   function analyze() {
     if (!game || !ready) return;
     if (game.game_over()) { finishGame(); return; }
     var fen = game.fen();
-    setHint('أحسن نقلة', null, 'بفكر في أحسن نقلة', 'thinking');
+    var lbl = autoReply ? 'أحسن نقلة' : (game.turn() === 'w' ? 'أحسن نقلة للأبيض' : 'أحسن نقلة للأسود');
+    setHint(lbl, null, 'بفكر في أحسن نقلة', 'thinking');
     askMove(fen, HINT_MS, 20).then(function (mv) {
       if (!mv || !game || game.fen() !== fen) return;
       mv.fen = fen;
       best = mv;
       drawArrow(mv.from, mv.to);
-      setHint('أحسن نقلة', mv.san, explain(fen, mv));
+      setHint(lbl, mv.san, explain(fen, mv));
       updateEval(mv);
       render();
     });
@@ -594,6 +650,14 @@
     try { mv = probe.move(opts); } catch (e) { mv = null; }
     if (!mv) return;
     selected = null;
+    if (!autoReply) {
+      hideBanner(); pendingWrong = null;
+      game.move(opts);
+      clearArrow(); best = null;
+      render();
+      afterMove();
+      return;
+    }
     if (best && mv.san === best.san) {
       hideBanner(); pendingWrong = null;
       game.move(opts);
@@ -609,17 +673,20 @@
 
   function onSquare(sq) {
     if (!game || game.game_over()) return;
-    if (game.turn() !== 'w') return;
-    if (!best) return;
+    var turn = game.turn();
+    if (autoReply) {
+      if (turn !== 'w') return;
+      if (!best) return;
+    }
     var p = pieceMap()[sq];
     if (selected) {
       if (sq === selected) { selected = null; render(); return; }
       var legal = legalMoveTo(selected, sq);
       if (legal) { playUser(selected, sq, legal); return; }
-      if (p && p.color === 'w') { selected = sq; render(); return; }
+      if (p && p.color === turn) { selected = sq; render(); return; }
       selected = null; render(); return;
     }
-    if (p && p.color === 'w') { selected = sq; render(); }
+    if (p && p.color === turn) { selected = sq; render(); }
   }
 
   function undo() {
@@ -629,7 +696,7 @@
     clearArrow();
     if (!game.history().length) { updateEval(null); render(); return; }
     game.undo();
-    if (game.turn() === 'b') game.undo();
+    if (autoReply && game.turn() === 'b') game.undo();
     updateEval(null);
     render();
     analyze();
@@ -648,7 +715,10 @@
   function finishGame() {
     clearArrow(); best = null;
     var msg;
-    if (game.in_checkmate()) msg = (game.turn() === 'w') ? 'كش مات عليك. جرب وضع جديد.' : 'كش مات. كسبت!';
+    if (game.in_checkmate()) {
+      if (autoReply) msg = (game.turn() === 'w') ? 'كش مات عليك. جرب وضع جديد.' : 'كش مات. كسبت!';
+      else msg = (game.turn() === 'w') ? 'كش مات. الأسود كسب.' : 'كش مات. الأبيض كسب.';
+    }
     else if (game.in_draw()) msg = 'تعادل.';
     else msg = 'اللعبة خلصت. جرب وضع جديد.';
     setHint('خلصنا', null, msg);
@@ -664,6 +734,7 @@
   });
 
   document.getElementById('btn-new').addEventListener('click', newGame);
+  modeBtn.addEventListener('click', function () { setAutoReply(!autoReply); });
   document.getElementById('btn-undo').addEventListener('click', undo);
   document.getElementById('banner-dismiss').addEventListener('click', function () {
     pendingWrong = null; hideBanner();
@@ -675,7 +746,7 @@
     game.move(opts);
     clearArrow(); best = null;
     render();
-    engineReply();
+    afterMove();
   });
 
   window.addEventListener('resize', resize);
